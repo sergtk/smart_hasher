@@ -111,8 +111,8 @@ class CommandLineAdapter(object):
 
         # Ref: https://www.programcreek.com/python/example/6706/argparse.RawDescriptionHelpFormatter
         self._parser = argparse.ArgumentParser(description=description, formatter_class=argparse.RawDescriptionHelpFormatter)
-        self._parser.add_argument('--input-file', '-i', action="append", help="Specify input files. Key can be specified multiple times")
-        self._parser.add_argument('--input-folder', action="append", help="Specify input folders. All files in folder are handled recursively. Key can be specified multiple times")
+        self._parser.add_argument('--input-file', '-i', action="append", help="Specify input files. Repeat the option or quote a semicolon-separated list")
+        self._parser.add_argument('--input-folder', action="append", help="Specify input folders. All files in folder are handled recursively. Repeat the option or quote a semicolon-separated list")
         self._parser.add_argument('--input-folder-file-mask-include', help="Specify file mask to include for input folder. All files in the folder considered if not specified. Separate multiple masks with semicolon (;)")
         self._parser.add_argument('--input-folder-file-mask-exclude', help="Specify file mask to exclude for input folder. It is applied after --input-folder-file-mask-include. Separate multiple masks with semicolon (;)")
         self._parser.add_argument('--hash-file-name-output-postfix', action='append',
@@ -147,7 +147,21 @@ class CommandLineAdapter(object):
                                   "This is essential when multiple hashes stored in one file.")
         self._parser.add_argument('--user-comment', '-u', action="append", help="Specify comment which will be added to output hash file")
 
+    @staticmethod
+    def _input_paths(values):
+        paths = []
+        for value in values or []:
+            # A semicolon can also be part of a valid file or folder name.
+            if ';' in value and os.path.exists(value):
+                paths.append(value)
+            else:
+                paths.extend(path for path in value.split(';') if path)
+        return paths
+
     def _postprocess_parsed_args(self):
+        self._cmd_line_args.input_file = self._input_paths(self._cmd_line_args.input_file)
+        self._cmd_line_args.input_folder = self._input_paths(self._cmd_line_args.input_folder)
+
         if (not self._cmd_line_args.input_file and not self._cmd_line_args.input_folder):
             self._parser.error("One or more input files and/or folders should be specified")
 
