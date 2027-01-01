@@ -115,6 +115,10 @@ class CommandLineAdapter(object):
         self._parser.add_argument('--input-folder', action="append", help="Specify input folders. All files in folder are handled recursively. Key can be specified multiple times")
         self._parser.add_argument('--input-folder-file-mask-include', help="Specify file mask to include for input folder. All files in the folder considered if not specified. Separate multiple masks with semicolon (;)")
         self._parser.add_argument('--input-folder-file-mask-exclude', help="Specify file mask to exclude for input folder. It is applied after --input-folder-file-mask-include. Separate multiple masks with semicolon (;)")
+        self._parser.add_argument('--input-folder-mask-include', metavar="MASKS",
+                                  help="Include matching folders and their subfolders. Separate folder name masks with semicolons.")
+        self._parser.add_argument('--input-folder-mask-exclude', metavar="MASKS",
+                                  help="Skip matching folders and their subfolders, even if included. Separate folder name masks with semicolons.")
         self._parser.add_argument('--hash-file-name-output-postfix', action='append',
                             help="Specify postfix, which will be appended to the end of output file names. This is to specify for different contextes, "
                             "e.g. if file name ends with \".md5\", then it ends with \"md5.<value>\"")
@@ -267,6 +271,35 @@ class CommandLineAdapter(object):
                     return False
         return True
 
+    def _walk_input_folder(self, input_folder):
+        include = self._cmd_line_args.input_folder_mask_include
+        exclude = self._cmd_line_args.input_folder_mask_exclude
+        # Drive and share roots have an empty basename. A trailing separator
+        # must not accidentally match an entire drive.
+        include_masks = [mask for mask in (include or "").split(";") if mask]
+        exclude_masks = [mask for mask in (exclude or "").split(";") if mask]
+        if include and not include_masks:
+            return
+
+        def matches(name, masks):
+            return any(fnmatch.fnmatch(name, mask) for mask in masks)
+
+        root_name = os.path.basename(os.path.abspath(input_folder))
+        if matches(root_name, exclude_masks):
+            return
+        include_all = not include_masks or matches(root_name, include_masks)
+
+        for dir_name, subfolders, files in os.walk(input_folder):
+            # Prune excluded trees before os.walk descends into them.
+            if exclude_masks:
+                subfolders[:] = [name for name in subfolders if not matches(name, exclude_masks)]
+            if not include_all:
+                # Keep walking unmatched parents to find matches further down.
+                relative = os.path.relpath(dir_name, input_folder)
+                if relative == os.curdir or not any(matches(part, include_masks) for part in relative.split(os.sep)):
+                    continue
+            yield dir_name, files
+
     def _handle_input_files(self, hash_storage: hash_storages.HashStorageAbstract):
         """
         Handle input files according to the parameters from user
@@ -301,7 +334,7 @@ class CommandLineAdapter(object):
                 if not os.path.isdir(input_folder):
                     self._info(f"Input folder does not exist: {input_folder}")
                     return ExitCode.DATA_READ_ERROR
-                for dir_name, _, file_list in os.walk(input_folder):
+                for dir_name, file_list in self._walk_input_folder(input_folder):
                     for base_file_name in file_list:
                         input_file_name = os.path.join(dir_name, base_file_name)
                         if not self._file_masks_included(input_file_name):
