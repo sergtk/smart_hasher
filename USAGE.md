@@ -2,6 +2,8 @@
                            [--input-folder INPUT_FOLDER]
                            [--input-folder-file-mask-include INPUT_FOLDER_FILE_MASK_INCLUDE]
                            [--input-folder-file-mask-exclude INPUT_FOLDER_FILE_MASK_EXCLUDE]
+                           [--input-folder-mask-include MASKS]
+                           [--input-folder-mask-exclude MASKS]
                            [--hash-file-name-output-postfix HASH_FILE_NAME_OUTPUT_POSTFIX]
                            [--hash-algo {md5,sha1,sha224,sha256,sha384,sha512}]
                            [--suppress-console-reporting-output]
@@ -49,6 +51,12 @@
                             Specify file mask to exclude for input folder. It is
                             applied after --input-folder-file-mask-include.
                             Separate multiple masks with semicolon (;)
+      --input-folder-mask-include MASKS
+                            Include matching folders and their subfolders.
+                            Separate folder name masks with semicolons.
+      --input-folder-mask-exclude MASKS
+                            Skip matching folders and their subfolders, even if
+                            included. Separate folder name masks with semicolons.
       --hash-file-name-output-postfix HASH_FILE_NAME_OUTPUT_POSTFIX
                             Specify postfix, which will be appended to the end of
                             output file names. This is to specify for different

@@ -21,13 +21,28 @@ To calculate hash for already calculated file, you may add postfix for output fi
 * Show speed for overall file and current speed. This is especially useful on non-robust connection.
 * Retry on data read error.
 * Skip files for which hashes already calculated. This is convenient when process is interrupted and resumed later.
-* Multiple files on inputs, either by file names or folders with file masks allowed.
+* Multiple input files and folders, with separate masks for file and folder names.
 * Many popular hash algorithms.
 * Save hashes for many input files in one output file or for one output file per input file.
 * JSON output
 * Output is sorted by file names. This is convenient to compare files with hashes, and operation system file order does not influence on such comparison.
 
 ## Usage
+
+To process files under any `src` or `docs` folder and skip build and cache directories:
+
+```console
+python smart_hasher/smart_hasher.py --input-folder . --input-folder-mask-include "src;docs" --input-folder-mask-exclude "build*;__pycache__"
+```
+
+Folder masks match individual folder names, including each input root. Use
+wildcards such as `*` or `?` and separate masks with semicolons. Empty entries
+are ignored. An include list containing only semicolons selects no folders,
+while an omitted or empty option leaves folders unrestricted. Matching
+an include mask selects the whole subtree. Unmatched parents are still searched
+for matching folders further down. Exclusions take precedence and skip the
+entire subtree. File masks still apply to the selected folders. Explicit
+`--input-file` paths bypass these masks.
 
 Please check [USAGE.md](USAGE.md) file
 
