@@ -1,4 +1,5 @@
 import abc
+from dataclasses import dataclass
 import os
 import util
 import re
@@ -121,6 +122,12 @@ class HashPerFileStorage(HashStorageAbstract):
 
             hash_file.write(f"{hash_value} *{data_file_name_user}\n")
 
+@dataclass
+class _HashRecord:
+    file_name: str
+    hash_value: str
+    used: bool = False
+
 class SingleFileHashesStorage(HashStorageAbstract):
     """
     This is a hash information storage to save hash information in one hash file for many data files
@@ -132,6 +139,7 @@ class SingleFileHashesStorage(HashStorageAbstract):
         super().__init__()
         #self.single_hash_file_name_base = single_hash_file_name_base
         self.single_hash_file_name_base = None
+        # Key by normalized absolute path, separately from the spelling used for output.
         self.hash_data = dict()
         self.preserve_unused_hash_records = False
         self.sort_by_hash_value = False
@@ -146,18 +154,16 @@ class SingleFileHashesStorage(HashStorageAbstract):
         return ret
 
     def __load_hash_info_entry(self, data_file_name, hash_value, hash_file_name, line_index = None, line = None):
-        if self.hash_data.get(data_file_name) is not None:
-            raise util.AppUsageError(self.__input_hash_file_error_message("Input hash file contains duplicated entry for file '{data_file_name}'", hash_file_name, line_index, line))
-
-        #data_file_name =  os.path.abspath(data_file_name)
-        data_file_name = util.rel_file_path(data_file_name, hash_file_name, True)
-
-        if self.norm_case_file_names:
-            data_file_name = os.path.normcase(data_file_name)
-                
-        # False in tuple specify that element was not accessed. This mean that it should not be saved in output file.
-        # True should be later specfieid to save info
-        self.hash_data[data_file_name] = (hash_value, False)
+        absolute_name = util.rel_file_path(data_file_name, hash_file_name, True)
+        key = os.path.normcase(os.path.abspath(absolute_name))
+        previous = self.hash_data.get(key)
+        if previous is not None:
+            # Older files may contain several spellings of the same path.
+            if previous.file_name != absolute_name and previous.hash_value == hash_value:
+                return
+            message = f"Input hash file contains a duplicate entry for file '{data_file_name}'"
+            raise util.AppUsageError(self.__input_hash_file_error_message(message, hash_file_name, line_index, line))
+        self.hash_data[key] = _HashRecord(absolute_name, hash_value)
     
     def __load_hashes_info_from_text(self, hash_file_name):
         """
@@ -210,7 +216,6 @@ class SingleFileHashesStorage(HashStorageAbstract):
         if not os.path.exists(hash_file_name):
             return
 
-        # Dictionary stores pair "absolute file name" -> "(hash, unused status)"
         self.hash_data = dict()
 
         if self.json_format:
@@ -225,7 +230,7 @@ class SingleFileHashesStorage(HashStorageAbstract):
             all_header_comments = self.hash_file_header_comments.copy()
             # Ref: https://blog.finxter.com/python-how-to-count-elements-in-a-list-matching-a-condition/
             # Ref: https://stackoverflow.com/questions/3013449/list-comprehension-vs-lambda-filter
-            record_number = sum((v[1][1] or self.preserve_unused_hash_records) for v in self.hash_data.items())
+            record_number = sum(record.used or self.preserve_unused_hash_records for record in self.hash_data.values())
             all_header_comments.append(f"Number of records: {record_number}.")
 
         hash_file_name = self.get_hash_file_name(None)
@@ -256,19 +261,18 @@ class SingleFileHashesStorage(HashStorageAbstract):
 
         hash_data_sorted = []
 
-        # Ref: https://stackoverflow.com/questions/3294889/iterating-over-dictionaries-using-for-loops
-        #for data_file_name, hash in self.hash_data.items():
-        for data_file_name, hash_value in self.hash_data.items():
+        for key, record in self.hash_data.items():
+            data_file_name = key if self.norm_case_file_names else record.file_name
             if self.use_absolute_file_names:
                 data_file_name_user = data_file_name
                 assert os.path.isabs(data_file_name_user)
             else:
                 data_file_name_user = util.rel_file_path(data_file_name, hash_file_name, False)
-            hash_data_sorted.append((data_file_name_user, hash_value))
+            hash_data_sorted.append((data_file_name_user, record))
 
         if self.sort_by_hash_value:
             # Sort by hash. If hashes equal, sort by file name
-            key1 = lambda v: (v[1][0].lower(), locale.strxfrm(v[0]).casefold(), locale.strxfrm(v[0]))
+            key1 = lambda v: (v[1].hash_value.lower(), locale.strxfrm(v[0]).casefold(), locale.strxfrm(v[0]))
         else:
             # Ref: https://stackoverflow.com/questions/1097908/how-do-i-sort-unicode-strings-alphabetically-in-python
             # Ref: https://stackoverflow.com/a/50437802/13441
@@ -283,11 +287,11 @@ class SingleFileHashesStorage(HashStorageAbstract):
 
             for data_file_name, hash_info in hash_data_sorted:
                 # Check that current hash entry should be stored
-                if self.preserve_unused_hash_records or hash_info[1]:
+                if self.preserve_unused_hash_records or hash_info.used:
                     if self.json_format:
-                        json_data["data"].append({"file_name": data_file_name, "hash": hash_info[0]})
+                        json_data["data"].append({"file_name": data_file_name, "hash": hash_info.hash_value})
                     else:
-                        hash_file.write(f"{hash_info[0]} *{data_file_name}\n")
+                        hash_file.write(f"{hash_info.hash_value} *{data_file_name}\n")
         except BaseException as be: # pylint: disable=W0703
             raise be
         finally:
@@ -345,15 +349,13 @@ class SingleFileHashesStorage(HashStorageAbstract):
     def has_hash(self, data_file_name):
         self._check_data_hash_files_names_equal(data_file_name, self.get_hash_file_name(None))
 
-        fn = os.path.abspath(data_file_name)
-        fn = util.drive_normcase(fn)
-        # Ref: https://docs.python.org/3.2/library/os.path.html#os.path.normcase
-        if self.norm_case_file_names:
-            fn = os.path.normcase(fn)
-        ret = fn in self.hash_data
-        if ret:
-            self.hash_data[fn] = (self.hash_data[fn][0], True)
-        return ret
+        fn = util.drive_normcase(os.path.abspath(data_file_name))
+        record = self.hash_data.get(os.path.normcase(fn))
+        if record is None:
+            return False
+        record.file_name = fn
+        record.used = True
+        return True
 
     def __autosave_if_needed(self):
         if self.autosave_timeout == -1:
@@ -372,12 +374,7 @@ class SingleFileHashesStorage(HashStorageAbstract):
     def set_hash(self, data_file_name, hash_value):
         self._check_data_hash_files_names_equal(data_file_name, self.get_hash_file_name(None))
 
-        fn = os.path.abspath(data_file_name)
-        fn = util.drive_normcase(fn)
-
-        # Ref: https://docs.python.org/3.2/library/os.path.html#os.path.normcase
-        if self.norm_case_file_names:
-            fn = os.path.normcase(fn)
-        self.hash_data[fn] = (hash_value, True)
+        fn = util.drive_normcase(os.path.abspath(data_file_name))
+        self.hash_data[os.path.normcase(fn)] = _HashRecord(fn, hash_value, used=True)
 
         self.__autosave_if_needed()
