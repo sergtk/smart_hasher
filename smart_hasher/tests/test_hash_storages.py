@@ -1,4 +1,6 @@
 import unittest
+from unittest.mock import patch
+import json
 import os
 import shutil
 import tests.util_test
@@ -19,6 +21,71 @@ class SingleFileHashesStorageTestCase(unittest.TestCase):
     # Ref: https://docs.python.org/3/library/unittest.html#unittest.TestCase.tearDown
     def  tearDown(self):
         tests.util_test.clean_work_dir()
+
+    @unittest.skipUnless(os.name == "nt", "Windows file name comparison")
+    def test_case_variants_are_processed_once_even_when_forced(self):
+        name = os.path.join(self.work_path, "Report.TxT")
+        other = os.path.join(self.work_path, "REPORT.TXT")
+        shutil.copyfile(os.path.join(self.data_path, "file1.txt"), name)
+        output = os.path.join(self.work_path, "output.sha1")
+        adapter = cmd_line.CommandLineAdapter()
+        with patch.object(adapter, "_handle_input_file", wraps=adapter._handle_input_file) as handle:
+            result = adapter.run(["--input-file", name, "--input-file", other, "--force-calc-hash",
+                                  "--single-hash-file-name-base", output, "--suppress-hash-file-name-postfix",
+                                  "--suppress-output-file-comments", "--suppress-console-reporting-output"])
+        self.assertEqual(result, cmd_line.ExitCode.OK)
+        self.assertEqual(handle.call_count, 1)
+        with open(output, encoding="utf-8") as saved:
+            self.assertIn(saved.read().split(" *", 1)[1], ["Report.TxT\n", "REPORT.TXT\n"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file name comparison")
+    def test_case_insensitive_lookup_preserves_requested_output_case(self):
+        for json_format in (False, True):
+            for normalize in (False, True):
+                with self.subTest(json_format=json_format, normalize=normalize):
+                    storage = hash_storages.SingleFileHashesStorage()
+                    storage.single_hash_file_name_base = os.path.join(self.work_path, "hashes")
+                    storage.suppress_hash_file_comments = True
+                    storage.json_format = json_format
+                    storage.norm_case_file_names = normalize
+                    storage.set_hash(os.path.join(self.work_path, "Report.TxT"), "abcd")
+                    storage.save_hashes_info()
+                    storage.load_hashes_info()
+                    self.assertTrue(storage.has_hash(os.path.join(self.work_path, "REPORT.txt")))
+                    storage.save_hashes_info()
+                    expected = "report.txt" if normalize else "REPORT.txt"
+                    with open(storage.single_hash_file_name_base, encoding="utf-8") as saved:
+                        if json_format:
+                            self.assertEqual(json.load(saved)["data"], [{"file_name": expected, "hash": "abcd"}])
+                        else:
+                            self.assertEqual(saved.read(), f"abcd *{expected}\n")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file name comparison")
+    def test_matching_case_variants_in_existing_hash_file_are_coalesced(self):
+        output = os.path.join(self.work_path, "hashes")
+        with open(output, "w", encoding="utf-8") as saved:
+            saved.write("abcd *Report.txt\nabcd *REPORT.txt\n")
+        storage = hash_storages.SingleFileHashesStorage()
+        storage.single_hash_file_name_base = output
+        storage.preserve_unused_hash_records = True
+        storage.suppress_hash_file_comments = True
+        storage.load_hashes_info()
+        storage.save_hashes_info()
+        with open(output, encoding="utf-8") as saved:
+            self.assertEqual(saved.read(), "abcd *Report.txt\n")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file name comparison")
+    def test_conflicting_case_variants_leave_hash_file_intact(self):
+        output = os.path.join(self.work_path, "hashes")
+        records = "abcd *Report.txt\n1234 *REPORT.txt\n"
+        with open(output, "w", encoding="utf-8") as saved:
+            saved.write(records)
+        result = cmd_line.CommandLineAdapter().run([
+            "--input-file", os.path.join(self.data_path, "file1.txt"), "--single-hash-file-name-base", output,
+            "--suppress-hash-file-name-postfix", "--suppress-console-reporting-output"])
+        self.assertEqual(result, cmd_line.ExitCode.APP_USAGE_ERROR)
+        with open(output, encoding="utf-8") as saved:
+            self.assertEqual(saved.read(), records)
 
     def test_hash_storages_load_save(self):
         for sort_by_hash_value in [False, True]:

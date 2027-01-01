@@ -309,9 +309,9 @@ class CommandLineAdapter(object):
                         # print("{0} -> {1}".format(dir_name, base_file_name));
                         input_file_names.append(input_file_name)
 
-        # remove duplicates
-        # Ref: https://www.w3schools.com/python/python_howto_remove_duplicates.asp
-        input_file_names = list(dict.fromkeys(input_file_names))
+        # Compare absolute paths, but keep a user-supplied spelling for output.
+        input_file_names = list({os.path.normcase(os.path.abspath(name)): name
+                                 for name in input_file_names}.values())
 
         total_time_estimator = util.ProcessingTimeEstimator()
         total_time_estimator.inc_total_size_with_files(input_file_names)
