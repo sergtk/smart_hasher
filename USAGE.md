@@ -118,3 +118,21 @@
       --user-comment USER_COMMENT, -u USER_COMMENT
                             Specify comment which will be added to output hash
                             file
+
+## Compare two JSON reports
+
+From the repository root, run the comparison with the older report first.
+
+```console
+python smart_hasher/compare_reports.py before.sha1.json after.sha1.json
+```
+
+Use reports generated with the same hash algorithm. The tool reads only the
+two reports, so the original files can be offline. It resolves relative names
+against each report's own directory and uses the host's path case rules.
+
+The JSON result lists `modified` files at the same path, `moved` files as
+`from` and `to` pairs (including renames), and `new` and `deleted` files.
+Only a unique pair of unmatched paths with the same hash counts as a move.
+Ambiguous matches stay in the new and deleted lists. Names retain the spelling
+from the reports, using the newer name for modified files.
